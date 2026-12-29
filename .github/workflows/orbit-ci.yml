@@ -32,7 +32,8 @@ jobs:
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
 
   devcontainer:
-    runs-on: ubuntu-latest
+    # Docker-in-Docker was qualified on Ubuntu 24.04; avoid implicit runner OS upgrades.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

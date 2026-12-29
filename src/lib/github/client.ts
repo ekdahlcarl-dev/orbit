@@ -4,6 +4,8 @@ import { allowedInstallations, appJwt, IntegrationError, requireInstallation } f
 export interface Repository { id: number; name: string; full_name: string; default_branch: string; archived: boolean; }
 export interface Workflow { id: number; name: string; path: string; state: string; }
 export interface Installation { id: number; account: { login: string }; suspended_at: string | null; }
+export interface WorkflowRunDetails { id: number; workflow_id: number; head_sha: string; head_branch: string | null; status: string; conclusion: string | null; event: string; run_attempt: number; repository: { id: number }; head_repository: { id: number } | null; }
+export interface AppDelivery { id: number; guid: string; event: string; installation_id: number | null; repository_id: number | null; status_code: number; delivered_at: string; }
 export interface WorkflowArtifact { id: number; name: string; size_in_bytes: number; archive_download_url: string; expired: boolean; digest?: string | null; }
 
 export class GitHubClient {
@@ -42,6 +44,17 @@ export class GitHubClient {
       if (batch.length < 100) return items;
     }
     throw new IntegrationError(502, "GitHub result exceeds supported size; narrow the installation scope");
+  }
+
+  async recentAppDeliveries(): Promise<AppDelivery[]> {
+    const allowed = allowedInstallations(this.env);
+    const rows = await this.request<AppDelivery[]>("/app/hook/deliveries?per_page=100", appJwt(this.env));
+    return rows.filter(row => row.installation_id !== null && allowed.includes(row.installation_id));
+  }
+
+  async redeliverAppDelivery(deliveryId: number) {
+    if (!Number.isSafeInteger(deliveryId) || deliveryId <= 0) throw new Error("Invalid delivery ID");
+    await this.response(`/app/hook/deliveries/${deliveryId}/attempts`, appJwt(this.env), {});
   }
 
   async installations(): Promise<Installation[]> {
@@ -103,6 +116,23 @@ export class GitHubClient {
     const { token, root } = await this.repositoryContext(installationId, repositoryId);
     const refName = ref.replace(/^(heads|tags)\//, "");
     await this.response(`${root}/actions/workflows/${workflowId}/dispatches`, token, { ref: refName });
+  }
+
+  /** Cloud dispatch requires an explicit run identifier. A timeout or legacy 204 is ambiguous. */
+  async dispatchWithRunId(installationId: number, repositoryId: number, workflowId: number, ref: string): Promise<number> {
+    const { token, root } = await this.repositoryContext(installationId, repositoryId);
+    const response = await this.response(`${root}/actions/workflows/${workflowId}/dispatches`, token, {
+      ref: ref.replace(/^(heads|tags)\//, ""), return_run_details: true,
+    });
+    if (response.status !== 200) throw new IntegrationError(502, "Workflow dispatch acknowledgment is ambiguous");
+    const result = await response.json() as { workflow_run_id?: number };
+    if (!Number.isSafeInteger(result.workflow_run_id) || Number(result.workflow_run_id) <= 0) throw new IntegrationError(502, "Workflow dispatch acknowledgment has no valid run ID");
+    return Number(result.workflow_run_id);
+  }
+
+  async workflowRun(installationId: number, repositoryId: number, runId: number): Promise<WorkflowRunDetails> {
+    const { token, root } = await this.repositoryContext(installationId, repositoryId);
+    return this.request<WorkflowRunDetails>(`${root}/actions/runs/${runId}`, token);
   }
 
   async openPullRequests(installationId: number, repositoryId: number) {

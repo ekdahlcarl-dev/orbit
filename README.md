@@ -87,3 +87,7 @@ See [ORB-14 security review and runbook](docs/orb-14-security-review.md) for the
 ## GitHub confidence merge gates (ORB-16)
 
 Open `/merge-gates` to configure repository/target-branch confidence requirements and inspect decisions. See [setup, GitHub required-check configuration, and manual smoke tests](docs/orb-16-merge-gates.md).
+
+## ORBIT Cloud (ORB-27)
+
+See the [cloud feasibility decision and pilot plan](docs/orb-27-cloud-feasibility.md). The single-owner restriction and authenticated bounded worker endpoint are opt-in; the existing Codespaces workflow remains supported. No hosted resources or recurring schedules are enabled by this change.

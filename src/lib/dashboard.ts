@@ -20,6 +20,18 @@ export function githubRunUrl(fullName: string, githubRunId: string | number | nu
 }
 
 export async function getDashboard(db: Pool, filters: DashboardFilters = {}) {
+  const cloudMode = process.env.ORBIT_CLOUD_MODE === "true";
+  const syncFields = cloudMode ? `b.cloud_sync_verified_at,b.cloud_sync_error,
+    (SELECT state FROM cloud_dispatch_intents WHERE build_run_id=b.id) AS dispatch_state,` : "";
+  // All cloud confidence is observational. Old evidence, reruns and unverified builds cannot be displayed as current.
+  const staleFields = cloudMode ? `(b.status<>'succeeded' OR b.cloud_sync_error IS NOT NULL OR
+    b.cloud_sync_verified_at IS NULL OR b.cloud_sync_verified_at<now()-interval '15 minutes' OR
+    b.cloud_run_attempt>1 OR c.calculated_at IS NULL OR EXISTS(
+      SELECT 1 FROM confidence_requirements cr JOIN confidence_evidence_state ce
+      ON ce.artifact_id=a.id AND ce.level=cr.level AND ce.key=cr.key
+      WHERE cr.repository_id=a.repository_id AND cr.required AND cr.enabled AND
+        (ce.observed_at>now() OR (cr.max_age_minutes IS NOT NULL AND ce.observed_at<now()-make_interval(mins=>cr.max_age_minutes)))
+    )) AS confidence_is_stale,` : "";
   const repositories = (await db.query(
     `SELECT repository_id,full_name,default_ref,enabled,access_status,updated_at
      FROM github_repositories WHERE ($1::bigint IS NULL OR repository_id=$1) ORDER BY full_name`, [filters.repositoryId ?? null],
@@ -35,7 +47,7 @@ export async function getDashboard(db: Pool, filters: DashboardFilters = {}) {
 
   const builds = (await db.query(
     `SELECT b.id,b.repository_id,r.full_name,b.trigger_type,b.ref,b.commit_sha,b.github_run_id,b.status,b.requested_at,b.started_at,b.completed_at,
-            count(a.id)::int AS artifact_count
+            ${syncFields} count(a.id)::int AS artifact_count
      FROM build_runs b
      JOIN github_repositories r ON r.repository_id=b.repository_id
      LEFT JOIN artifacts a ON a.build_run_id=b.id
@@ -47,7 +59,7 @@ export async function getDashboard(db: Pool, filters: DashboardFilters = {}) {
   const artifacts = (await db.query(
     `SELECT a.id,a.name,a.digest_algorithm,a.digest,a.media_type,a.size_bytes,a.build_run_id,a.repository_id,a.commit_sha,a.storage_ref,a.created_at,
             r.full_name,b.ref,b.status AS build_status,b.github_run_id,b.requested_at,
-            c.confidence_level,c.level_1_state,c.level_2_state,c.level_3_state,c.calculated_at
+            ${syncFields} ${staleFields} c.confidence_level,c.level_1_state,c.level_2_state,c.level_3_state,c.calculated_at
      FROM artifacts a
      JOIN build_runs b ON b.id=a.build_run_id
      JOIN github_repositories r ON r.repository_id=a.repository_id
@@ -73,7 +85,7 @@ export async function getDashboard(db: Pool, filters: DashboardFilters = {}) {
   if (filters.artifactId) {
     const artifact = artifacts.find((item) => Number(item.id) === filters.artifactId) ?? (await db.query(
       `SELECT a.*,r.full_name,b.ref,b.status AS build_status,b.github_run_id,b.requested_at,
-              c.confidence_level,c.level_1_state,c.level_2_state,c.level_3_state,c.calculated_at
+              ${syncFields} ${staleFields} c.confidence_level,c.level_1_state,c.level_2_state,c.level_3_state,c.calculated_at
        FROM artifacts a JOIN build_runs b ON b.id=a.build_run_id JOIN github_repositories r ON r.repository_id=a.repository_id
        LEFT JOIN confidence_current c ON c.artifact_id=a.id WHERE a.id=$1 AND a.repository_id=$2`, [filters.artifactId, filters.repositoryId],
     )).rows[0];
@@ -101,5 +113,15 @@ export async function getDashboard(db: Pool, filters: DashboardFilters = {}) {
     }
   }
 
-  return { repositories, builds, artifacts, trends, detail };
+  const cloudSync = cloudMode ? (await db.query(`SELECT max(b.cloud_sync_verified_at) AS last_verified_at,
+    count(*) FILTER (WHERE d.state='uncertain')::int AS uncertain_dispatches,
+    count(*) FILTER (WHERE b.cloud_sync_error IS NOT NULL OR
+      ((b.status IN ('queued','running') OR b.requested_at>now()-interval '24 hours') AND
+        (b.cloud_sync_verified_at IS NULL OR b.cloud_sync_verified_at<now()-interval '15 minutes')))::int AS stale_builds,
+    (SELECT verified_at FROM cloud_webhook_scan WHERE singleton) AS webhook_scan_at,
+    (SELECT count(*)::int FROM cloud_webhook_replays w WHERE w.repository_id=$1 AND NOT EXISTS
+      (SELECT 1 FROM github_deliveries gd WHERE gd.delivery_id=w.guid)) AS outstanding_replays
+    FROM build_runs b LEFT JOIN cloud_dispatch_intents d ON d.build_run_id=b.id WHERE b.repository_id=$1`,
+    [filters.repositoryId ?? null])).rows[0] : null;
+  return { repositories, builds, artifacts, trends, detail, cloudSync };
 }
