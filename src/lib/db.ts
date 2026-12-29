@@ -5,7 +5,9 @@ let pool: Pool | undefined;
 
 export function getDb(): Pool {
   if (!pool) {
-    pool = new Pool({ connectionString: getServerConfig().DATABASE_URL, max: 10 });
+    const cloud = process.env.ORBIT_CLOUD_MODE === "true";
+    pool = new Pool({ connectionString: getServerConfig().DATABASE_URL, max: cloud ? 2 : 10,
+      ...(cloud ? { connectionTimeoutMillis: 5000, idleTimeoutMillis: 10000 } : {}) });
   }
   return pool;
 }

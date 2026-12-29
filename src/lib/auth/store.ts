@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { getDb } from "../db";
-import type { GithubIdentity } from "./oauth";
+import { isAllowedIdentity, type GithubIdentity } from "./oauth";
 
 export const AUTH_COOKIE = "orbit_session";
 const SESSION_MS = 8 * 60 * 60 * 1000;
@@ -22,6 +22,7 @@ export async function consumeOAuthState(nonce: string): Promise<boolean> {
   return Boolean(result.rowCount);
 }
 export async function createSession(user: GithubIdentity): Promise<string> {
+  if (!isAllowedIdentity(user)) throw new Error("Identity not allowed");
   const token = randomBytes(32).toString("base64url");
   await getDb().query("INSERT INTO orbit_auth_sessions(token_hash,github_user_id,github_login,expires_at) VALUES($1,$2,$3,$4)", [digest(token), user.id, user.login, new Date(Date.now() + SESSION_MS)]);
   return token;
@@ -30,7 +31,8 @@ export async function getSession(token: string | undefined): Promise<GithubIdent
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   const result = await getDb().query("SELECT github_user_id,github_login FROM orbit_auth_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now()", [digest(token)]);
   if (!result.rowCount) return null;
-  return { id: Number(result.rows[0].github_user_id), login: String(result.rows[0].github_login) };
+  const identity = { id: Number(result.rows[0].github_user_id), login: String(result.rows[0].github_login) };
+  return isAllowedIdentity(identity) ? identity : null;
 }
 export async function revokeSession(token: string | undefined): Promise<void> {
   if (token) await getDb().query("UPDATE orbit_auth_sessions SET revoked_at=now() WHERE token_hash=$1", [digest(token)]);

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { parseGithubIdentity, verifyOAuthState } from "@/lib/auth/oauth";
+import { isAllowedIdentity, parseGithubIdentity, verifyOAuthState } from "@/lib/auth/oauth";
 import { AUTH_COOKIE, consumeOAuthState, createSession, parseCookie } from "@/lib/auth/store";
 export const runtime = "nodejs";
 export async function GET(request: Request) {
@@ -37,6 +37,7 @@ export async function GET(request: Request) {
     });
     if (!profileResponse.ok) throw new Error("Identity lookup failed");
     const user = parseGithubIdentity(await profileResponse.json());
+    if (!isAllowedIdentity(user)) return new Response("GitHub identity not allowed", { status: 403 });
     const session = await createSession(user);
     const response = NextResponse.redirect(new URL("/dashboard", configured));
     response.cookies.set(AUTH_COOKIE, session, { httpOnly: true, secure: configured.protocol === "https:", sameSite: "lax", path: "/", maxAge: 28800 });

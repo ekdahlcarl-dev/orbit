@@ -48,3 +48,10 @@ export function parseGithubIdentity(value: unknown): GithubIdentity {
   }
   return { id: Number(user.id), login: user.login };
 }
+
+/** An explicitly enabled cloud pilot allows only the configured immutable GitHub user ID. */
+export function isAllowedIdentity(user: GithubIdentity, env: Record<string, string | undefined> = process.env): boolean {
+  if (env.ORBIT_CLOUD_MODE !== "true") return true;
+  const owner = env.ORBIT_CLOUD_OWNER_ID;
+  return !!owner && /^[1-9][0-9]*$/.test(owner) && Number.isSafeInteger(Number(owner)) && user.id === Number(owner);
+}
