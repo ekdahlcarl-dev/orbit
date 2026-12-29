@@ -3,7 +3,7 @@ import { requireSameOrigin } from "@/lib/auth/guard";
 import { getDb } from "@/lib/db";
 import { transaction } from "@/lib/github/store";
 import { errorResponse, json } from "@/lib/github/http";
-import { readLimitedBody } from "@/lib/github/security";
+import { IntegrationError, readLimitedBody } from "@/lib/github/security";
 import { configureMergeGate, mergeGateCheckName, mergeGatePolicySchema } from "@/lib/merge-gates";
 
 export const runtime = "nodejs";
@@ -13,6 +13,7 @@ export async function POST(request: Request) {
     requireSameOrigin(request);
     const input = mergeGatePolicySchema.parse(JSON.parse((await readLimitedBody(request, 4096)).toString("utf8")));
     const { identity } = await requireAccess(request, "configuration_write", input.repositoryId);
+    if (process.env.ORBIT_CLOUD_MODE === "true" && input.enabled) throw new IntegrationError(409, "Cloud pilot does not support enforcing merge gates");
     return json(await transaction(getDb(), db => configureMergeGate(db, input, `github:${identity.id}:${identity.login}`)));
   } catch (error) { return errorResponse(error); }
 }

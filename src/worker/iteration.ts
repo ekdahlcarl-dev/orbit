@@ -1,3 +1,4 @@
+import { runCloudQueueIteration } from "../lib/cloud-recovery";
 import { refreshMergeGates } from "../lib/merge-gates";
 import { getDb } from "../lib/db";
 import { logger } from "../lib/logger";
@@ -8,13 +9,10 @@ import { enqueueDueSchedules, processBuildTrigger } from "../lib/builds";
 export type WorkerIterationResult = "idle" | "busy" | "processed";
 
 export async function runWorkerIteration(db = getDb(), github = new GitHubClient(), cloud = false): Promise<WorkerIterationResult> {
+  if (cloud || process.env.ORBIT_CLOUD_MODE === "true") return runCloudQueueIteration(db,github);
   const client = await db.connect();
   try {
     await client.query("BEGIN");
-    if (cloud) {
-      await client.query("SET LOCAL statement_timeout = '10000ms'");
-      await client.query("SET LOCAL lock_timeout = '3000ms'");
-    }
     // Serialize worker iterations (including a legacy worker accidentally sharing this DB).
     if (!(await client.query("SELECT pg_try_advisory_xact_lock(270027) AS locked")).rows[0].locked) {
       await client.query("COMMIT"); return "busy";

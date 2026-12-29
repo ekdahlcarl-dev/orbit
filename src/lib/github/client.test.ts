@@ -100,3 +100,21 @@ test("merge gates publish exact-SHA checks and update the same check with a scop
   assert.equal(writes[1].path, "/repos/org/repo/check-runs/77");
   await assert.rejects(() => github.publishMergeGate(20, 5, {}), /not authorized/);
 });
+
+test("cloud dispatch requires exact run ID, does not retry ambiguous acknowledgments", async () => {
+  let response = new Response(null, {status:204});
+  let posts = 0;
+  const github = new GitHubClient(mockTransport((url, init) => {
+    if (url.pathname.endsWith("access_tokens")) return {token:"secret"};
+    if (url.pathname === "/installation/repositories") return {repositories:[repo]};
+    posts++;
+    assert.deepEqual(JSON.parse(String(init?.body)),{ref:"main",return_run_details:true});
+    return response;
+  }), env);
+  await assert.rejects(github.dispatchWithRunId(10,5,7,"heads/main"),/ambiguous/);
+  response = Response.json({workflow_run_id:1234});
+  assert.equal(await github.dispatchWithRunId(10,5,7,"heads/main"),1234);
+  response = Response.json({workflow_run_id:0});
+  await assert.rejects(github.dispatchWithRunId(10,5,7,"heads/main"),/valid run ID/);
+  assert.equal(posts,3);
+});

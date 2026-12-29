@@ -41,3 +41,11 @@ Prefer Vercel web/API + Supabase Postgres and authenticated Vercel Schedules, pe
 6. Verify Codespaces-off operation, end-to-end exact artifact/SHA evidence, simulated interrupted work and missed webhook, database backup/restore, rollback, quota and no costs. Document measured freshness and limits. Rollback: disable schedule/worker, revert approved webhook only if changed, revoke pilot secrets, restore verified DB backup.
 
 No production readiness claim is made by this increment.
+
+## Step 2 — recovery and freshness safeguards
+
+- Apply migration 018 before running a cloud worker. The worker persists a dispatch intent before the GitHub request. GitHub must return the exact workflow run ID; missing/ambiguous acknowledgments and interrupted dispatches are quarantined. No auto-resend; inspect the GitHub Actions history before issuing a replacement manual build.
+- Exact run ID, repository, head repository, workflow, ref, commit SHA, event and attempt are validated. A ref that moves between validation and dispatch fails lineage verification. Annotated tags or other refs GitHub cannot verify are not qualified.
+- The worker checks up to four known runs per tick, with a five-minute per-run cooldown, and revisits recent (24-hour) terminal runs. A bounded scan of the most recent 100 app deliveries requests up to three failed push/workflow-run replays per five minutes for active, allowlisted repositories. One request per GUID; failed or unconfirmed replays need operator review. It does not reconstruct events beyond GitHub's available delivery history or recover missed installation changes automatically. Delivery receipt remains subject to signature and identity checks.
+- Stale/unknown confidence is explicitly shown in the cloud dashboard. Unverified runs, sync failures, old snapshots, expired evidence and reruns do not present current confidence. Historic terminal runs outside the poll window remain historical. Cloud artifacts require immutable SHA-256 digests; evidence is not inferred from artifact names. Native evidence ingestion is not qualified in this pilot; explicit evidence ingestion remains available.
+- The cloud worker does not publish enforcing merge checks. Use an isolated fixture repository/database, not a protected production branch. No scheduler or cloud worker is enabled by this change.
